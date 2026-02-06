@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Chat UI</title>
+    <link rel="stylesheet" href="/static/css/style.css" />
+  </head>
+  <body>
+    <div class="chat-app">
+      <header class="chat-header">
+        <h1>Chat</h1>
+      </header>
+
+      <main class="chat-main" id="messages"></main>
+
+      <form id="chat-form" class="chat-form" onsubmit="return false;">
+        <input id="input" autocomplete="off" placeholder="Écrire un message..." />
+        <button id="send">Envoyer</button>
+      </form>
+    </div>
+
+    <script src="/static/js/chat.js"></script>
+  </body>
+</html>

@@ -7,7 +7,7 @@ This module provides utilities for managing the complete RAG system including:
 - System diagnostics
 - Performance monitoring
 
-Author: RAG System
+Author: ALD
 Date: 2025
 """
 

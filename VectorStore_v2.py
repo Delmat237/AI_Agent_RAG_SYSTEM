@@ -13,17 +13,18 @@ Features:
 - Comprehensive metadata preservation
 - Direct OpenAI API integration
 
-Author: Usuf Com
-Contact: usufcom20@gmail.com
-Website: www.djamai.com
-LinkedIn: https://www.linkedin.com/in/usufcom
-Date: 2024
+Author: ALD
+Contact: azangueleonel9@gmail.com
+Website: https://azangue-leonel-portfolio.vercel.app
+LinkedIn: https://www.linkedin.com/in/leonel-azangue
+Date: 2025
 """
 
 import os
 import json
 import numpy as np
 import tiktoken
+import requests
 from openai import OpenAI
 from typing import List, Dict
 from PyPDF2 import PdfReader
@@ -300,26 +301,44 @@ class VectorStore:
             Batch processing reduces API overhead and improves throughput.
         """
         embeddings = []
-        
+
+        # Helper to create embeddings with OpenAI, fallback to OpenRouter if needed
+        def create_embeddings_with_fallback(texts: List[str]):
+            # If OPENROUTER_API_KEY is set, prefer OpenRouter to avoid OpenAI quota issues
+            or_key = os.getenv('OPENROUTER_API_KEY')
+            if or_key:
+                try:
+                    url = "https://openrouter.ai/v1/embeddings"
+                    headers = {"Authorization": f"Bearer {or_key}", "Content-Type": "application/json"}
+                    payload = {"model": "text-embedding-3-small", "input": texts}
+                    r = requests.post(url, headers=headers, json=payload, timeout=60)
+                    r.raise_for_status()
+                    j = r.json()
+                    return [item.get('embedding') for item in j.get('data', [])]
+                except Exception:
+                    # If OpenRouter fails, fall back to OpenAI
+                    pass
+
+            # Default: try OpenAI embeddings
+            resp = self.client.embeddings.create(model="text-embedding-3-small", input=texts)
+            return [d.embedding for d in resp.data]
+
         # Process chunks in batches
         for i in range(0, len(chunks), self.batch_size):
             batch = chunks[i:i + self.batch_size]
             texts = [c["text"] for c in batch]
 
-            # Create embeddings for the batch
-            response = self.client.embeddings.create(
-                model="text-embedding-3-small",
-                input=texts
-            )
+            # Create embeddings for the batch (with fallback)
+            emb_list = create_embeddings_with_fallback(texts)
 
             # Combine embeddings with original chunk data
-            for j, emb in enumerate(response.data):
+            for j, emb in enumerate(emb_list):
                 embeddings.append({
                     "text": batch[j]["text"],
-                    "embedding": emb.embedding,
+                    "embedding": emb,
                     "metadata": batch[j]["metadata"]  # Preserve original metadata
                 })
-                
+
         return embeddings
 
     def save_vector_store_local(self, embeddings: List[Dict], vector_store_path: str):
