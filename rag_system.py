@@ -35,12 +35,13 @@ class RAGSystem:
         self.vector_store = None
         self.rag_app = None
     
-    def build_vector_store(self, rebuild: bool = False) -> bool:
+    def build_vector_store(self, rebuild: bool = False, silent: bool = False) -> bool:
         """
         Build or rebuild the vector store.
         
         Args:
             rebuild (bool): Force rebuild even if store exists
+            silent (bool): If True, bypass interactive prompts (for API use)
         
         Returns:
             bool: True if successful
@@ -49,17 +50,23 @@ class RAGSystem:
         
         # Check if already exists
         if os.path.exists(store_path) and not rebuild:
-            print(f"ℹ️  Vector store already exists at {store_path}")
-            response = input("Rebuild? (y/n): ").strip().lower()
-            if response != 'y':
+            if not silent:
+                print(f"ℹ️  Vector store already exists at {store_path}")
+                response = input("Rebuild? (y/n): ").strip().lower()
+                if response != 'y':
+                    return True
+            else:
+                # If silent and not forcing rebuild, just return if exists
                 return True
         
         print("🔄 Building vector store...")
         
         try:
-            # Initialize vector store builder
+            # Initialize vector store builder with configured provider and model
             builder = VectorStore(
-                api_key=self.config.openai_api_key,
+                api_key=self.config.active_api_key,
+                base_url=self.config.api_base,
+                model=self.config.embedding.model,
                 chunk_size=self.config.chunking.chunk_size,
                 chunk_overlap=self.config.chunking.chunk_overlap,
                 batch_size=self.config.embedding.batch_size
@@ -79,12 +86,13 @@ class RAGSystem:
             print(f"❌ Error building vector store: {e}")
             return False
     
-    def initialize(self, rebuild: bool = False) -> bool:
+    def initialize(self, rebuild: bool = False, silent: bool = True) -> bool:
         """
         Initialize the complete RAG system.
         
         Args:
             rebuild (bool): Rebuild vector store if it exists
+            silent (bool): Pass through to build_vector_store
         
         Returns:
             bool: True if successful
@@ -93,10 +101,10 @@ class RAGSystem:
         
         # Build vector store if needed
         if not os.path.exists(self.config.vector_store_path):
-            if not self.build_vector_store():
+            if not self.build_vector_store(silent=silent):
                 return False
         elif rebuild:
-            if not self.build_vector_store(rebuild=True):
+            if not self.build_vector_store(rebuild=True, silent=silent):
                 return False
         
         # Initialize RAG application

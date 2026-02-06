@@ -51,7 +51,10 @@ class RAGApplication:
         self.config.validate()
         
         # Initialize OpenAI client
-        self.client = OpenAI(api_key=self.config.openai_api_key)
+        self.client = OpenAI(
+            api_key=self.config.active_api_key,
+            base_url=self.config.api_base
+        )
         
         # Load vector store
         self.vector_store = None

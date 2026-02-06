@@ -47,23 +47,21 @@ class VectorStore:
         batch_size (int): Number of texts to process in each embedding batch
     """
     
-    def __init__(self, api_key: str, chunk_size: int = 1000, chunk_overlap: int = 200, batch_size: int = 16):
+    def __init__(self, api_key: str, base_url: str = None, model: str = "text-embedding-3-small", chunk_size: int = 1000, chunk_overlap: int = 200, batch_size: int = 16):
         """
         Initialize the native vector store system.
         
         Args:
-            api_key (str): OpenAI API key for embeddings
-            chunk_size (int): Maximum tokens per text chunk (default: 1000)
-            chunk_overlap (int): Token overlap between chunks (default: 200)
-            batch_size (int): Number of texts to embed in each batch (default: 16)
-        
-        Note:
-            chunk_overlap should be less than chunk_size for meaningful chunks.
-            batch_size affects API call efficiency - larger batches are more efficient
-            but may hit rate limits with very large documents.
+            api_key (str): API key for embeddings (OpenAI or OpenRouter)
+            base_url (str): Custom base URL (e.g., for OpenRouter)
+            model (str): Embedding model to use
+            chunk_size (int): Maximum tokens per text chunk
+            chunk_overlap (int): Token overlap between chunks
+            batch_size (int): Number of texts to embed in each batch
         """
         # Initialize OpenAI client for API calls
-        self.client = OpenAI(api_key=api_key)
+        self.client = OpenAI(api_key=api_key, base_url=base_url)
+        self.model = model
         
         # Store chunking configuration
         self.chunk_size = chunk_size
@@ -302,42 +300,26 @@ class VectorStore:
         """
         embeddings = []
 
-        # Helper to create embeddings with OpenAI, fallback to OpenRouter if needed
-        def create_embeddings_with_fallback(texts: List[str]):
-            # If OPENROUTER_API_KEY is set, prefer OpenRouter to avoid OpenAI quota issues
-            or_key = os.getenv('OPENROUTER_API_KEY')
-            if or_key:
-                try:
-                    url = "https://openrouter.ai/v1/embeddings"
-                    headers = {"Authorization": f"Bearer {or_key}", "Content-Type": "application/json"}
-                    payload = {"model": "text-embedding-3-small", "input": texts}
-                    r = requests.post(url, headers=headers, json=payload, timeout=60)
-                    r.raise_for_status()
-                    j = r.json()
-                    return [item.get('embedding') for item in j.get('data', [])]
-                except Exception:
-                    # If OpenRouter fails, fall back to OpenAI
-                    pass
-
-            # Default: try OpenAI embeddings
-            resp = self.client.embeddings.create(model="text-embedding-3-small", input=texts)
-            return [d.embedding for d in resp.data]
-
         # Process chunks in batches
         for i in range(0, len(chunks), self.batch_size):
             batch = chunks[i:i + self.batch_size]
             texts = [c["text"] for c in batch]
 
-            # Create embeddings for the batch (with fallback)
-            emb_list = create_embeddings_with_fallback(texts)
-
-            # Combine embeddings with original chunk data
-            for j, emb in enumerate(emb_list):
-                embeddings.append({
-                    "text": batch[j]["text"],
-                    "embedding": emb,
-                    "metadata": batch[j]["metadata"]  # Preserve original metadata
-                })
+            # Create embeddings for the batch
+            try:
+                resp = self.client.embeddings.create(model=self.model, input=texts)
+                emb_list = [d.embedding for d in resp.data]
+                
+                # Combine embeddings with original chunk data
+                for j, emb in enumerate(emb_list):
+                    embeddings.append({
+                        "text": batch[j]["text"],
+                        "embedding": emb,
+                        "metadata": batch[j]["metadata"]  # Preserve original metadata
+                    })
+            except Exception as e:
+                print(f"❌ Error creating embeddings: {e}")
+                raise
 
         return embeddings
 
