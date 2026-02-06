@@ -1,0 +1,22 @@
+# Python dependencies for Complete RAG System
+
+# Core dependencies
+python-dotenv>=1.0.0          # Environment variable management
+requests>=2.31.0              # HTTP requests for APIs
+openai>=1.0.0                 # OpenAI API client
+numpy>=1.24.0                 # Numerical operations and vector calculations
+
+# Text processing and tokenization
+tiktoken>=0.5.0               # Token counting and text chunking
+
+# Document processing
+PyPDF2>=3.0.0                 # PDF document processing
+python-docx>=1.0.0            # Word document processing
+openpyxl>=3.1.0               # Excel file processing (.xlsx format)
+xlrd>=2.0.0                   # Legacy Excel file processing (.xls format)
+
+# Optional: Web framework integrations (uncomment as needed)
+# flask>=2.3.0                 # Flask web framework
+# fastapi>=0.100.0             # FastAPI web framework
+# pydantic>=2.0.0              # Data validation
+
