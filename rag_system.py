@@ -120,8 +120,11 @@ class RAGSystem:
     def ask(self, query: str, **kwargs):
         """Ask a question to the RAG system."""
         if not self.rag_app:
-            print("❌ RAG System not initialized. Call initialize() first.")
-            return
+            return {
+                'answer': "System RAG non initialisé. Vérifiez si vos modèles sont prêts.",
+                'sources': [],
+                'metadata': {'status': 'not_initialized'}
+            }
         
         return self.rag_app.ask(query, **kwargs)
     

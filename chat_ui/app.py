@@ -129,11 +129,16 @@ def switch_mode():
         # Reload config and re-initialize
         from rag_config import RAGConfig
         rag_instance.config = RAGConfig.from_env()
-        rag_instance.initialize()
-        app.config['RAG_READY'] = True
-        print(f"🔄 Switched to {mode} mode ({provider})")
-        return jsonify({"message": f"Passage en mode {mode} réussi", "provider": provider})
+        success = rag_instance.initialize()
+        app.config['RAG_READY'] = bool(success)
+        
+        if success:
+            print(f"🔄 Switched to {mode} mode ({provider})")
+            return jsonify({"message": f"Passage en mode {mode} réussi", "provider": provider})
+        else:
+            return jsonify({"error": f"Échec de l'initialisation du mode {mode}. Vérifiez que les modèles sont téléchargés."}), 500
     except Exception as e:
+        app.config['RAG_READY'] = False
         return jsonify({"error": f"Échec du passage en mode {mode}: {str(e)}"}), 500
 
 @app.route('/api/settings/mode', methods=['GET'])
@@ -187,6 +192,34 @@ def delete_source():
     else:
         return jsonify({"error": "Fichier non trouvé"}), 404
 
+@app.route('/api/health', methods=['GET'])
+def health_check():
+    import requests
+    status = {
+        "internet": False,
+        "local": False
+    }
+    
+    # Check Cloud Connectivity (OpenRouter)
+    try:
+        response = requests.get("https://openrouter.ai/api/v1/models", timeout=2)
+        if response.status_code == 200:
+            status["internet"] = True
+    except:
+        status["internet"] = False
+        
+    # Check Local Connectivity (Ollama)
+    try:
+        rag_instance = app.config.get('RAG_INSTANCE')
+        ollama_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1").replace('/v1', '/api/tags')
+        response = requests.get(ollama_url, timeout=1)
+        if response.status_code == 200:
+            status["local"] = True
+    except:
+        status["local"] = False
+        
+    return jsonify(status)
+
 @app.route('/api/chat', methods=['POST'])
 # ...
 def chat():
@@ -202,7 +235,10 @@ def chat():
         if is_ready:
             try:
                 result = app.config['RAG_INSTANCE'].ask(message, return_context=False)
-                reply = result.get('answer') if isinstance(result, dict) else str(result)
+                if isinstance(result, dict):
+                    reply = result.get('answer') or "L'IA n'a pas pu générer de réponse. Réessayez."
+                else:
+                    reply = str(result)
             except Exception as e:
                 reply = f"RAG error: {e}"
         else:

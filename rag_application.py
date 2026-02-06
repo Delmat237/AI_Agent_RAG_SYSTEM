@@ -69,10 +69,11 @@ class RAGApplication:
 
 Instructions:
 1. Answer based ONLY on the provided context
-2. If information is not in the context, say "This information is not available in my knowledge base"
+2. If information is not in the context, respond appropriately in the user's language
 3. Be precise, clear, and concise
 4. Provide specific references to the documents when possible
 5. If the question asks for information not in the documents, politely decline
+6. CRITICAL: Always respond in the SAME LANGUAGE as the user's question (e.g., if asked in French, respond in French).
 
 Format your answer in a clear, structured way with proper formatting."""
         
@@ -323,7 +324,7 @@ Question: {query}"""
 
 ---
 
-Please answer the following question based on the context above:"""
+Please answer the following question based on the context above. Re-use the user's language for the final response:"""
         
         # Generate response
         try:

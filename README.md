@@ -1,52 +1,81 @@
-# AI Agent Demo - Agentic AI and RAG Implementation
+# AI Agent Workspace - RAG Hybride & Intelligent 🚀🤖
 
-This project demonstrates two key AI concepts through practical implementations:
+Une plateforme RAG (Retrieval-Augmented Generation) moderne, inspirée par **NotebookLM**, permettant une interaction fluide avec vos documents, que vous soyez connecté au Cloud ou totalement Hors-ligne.
 
-1. **Agentic AI**: Direct interaction with Large Language Models (LLMs) via OpenRouter API
-2. **RAG (Retrieval-Augmented Generation)**: Enhanced AI responses using document knowledge bases
+## ✨ Nouvelles Fonctionnalités Phares
 
-## 🚀 Get Started
+- **Interface Style NotebookLM** : Un espace de travail centré sur vos sources avec barre latérale de gestion et chat interactif.
+- **Workspace Hybride** : Basculez instantanément entre le **Cloud** (OpenRouter) et le **Local** (Ollama).
+- **Basculement Intelligent (Failover)** : Détection automatique de la connexion internet avec passage transparent en mode hors-ligne.
+- **Support Multilingue Natif** : L'IA détecte et répond automatiquement dans la langue de votre question (Français, Anglais, etc.).
+- **Gestion Dynamique des Sources** : Importez, listez et supprimez vos documents directement depuis l'interface web.
 
-For a 5-minute setup and your first interaction, see the **[Quick Start Guide](QUICKSTART.md)**.
+## 🏗️ Architecture du Système
 
-## 📚 Documentation
-
-- **[Quick Start Guide](QUICKSTART.md)** - 5-minute setup and common commands.
-- **[Complete French Guide](RAG_GUIDE_FR.md)** - Detailed explanation of features, configuration, and advanced usage.
-- **[Interactive Workshop](RAG_Complete_System.ipynb)** - Jupyter notebook for step-by-step learning.
-
-## 🏗️ Core Components
-
-- `rag_system.py`: Main CLI tool and system manager.
-- `rag_application.py`: Advanced RAG engine with caching and query expansion.
-- `rag_config.py`: Centralized configuration management.
-- `docs/`: Place your PDF, DOCX, or TXT documents here.
-
-## 🛠️ Quick Commands
-
-```bash
-# Automated setup
-bash setup.sh
-
-# Initialize/Rebuild vector store
-python rag_system.py init
-
-# Start interactive chat
-python rag_system.py interactive
-
-# Ask a single question
-python rag_system.py ask --query "What is the main topic?"
+```mermaid
+graph TD
+    User((Utilisateur))
+    WebUI[Interface Workspace]
+    App[Flask Backend]
+    
+    subgraph "Moteurs IA"
+        OR[OpenRouter - Cloud]
+        OL[Ollama - Local]
+    end
+    
+    subgraph "Knowledge Base"
+        CS[(Cloud Index)]
+        LS[(Local Index)]
+    end
+    
+    User <--> WebUI
+    WebUI <--> App
+    App -- Auto-Switch --- OR
+    App -- Auto-Switch --- OL
+    OR <--> CS
+    OL <--> LS
 ```
 
-## 📋 Features
+## 🚀 Installation Rapide
 
-- **Advanced Retrieval**: Query expansion, similarity thresholds, and smart reranking.
-- **Performance**: Query caching and batch processing.
-- **Production Ready**: Structured logging, error handling, and CLI interface.
-- **Multi-format Support**: PDF, Word, Excel, TXT, and JSON.
+### 1. Configuration Cloud
+```bash
+# Insta-setup des dépendances
+bash setup.sh
+# Configurez votre clé OpenRouter dans le .env
+```
+
+### 2. Configuration Offline (Ollama)
+```bash
+# Téléchargement automatique des modèles locaux (Llama3 & Nomic)
+./setup_ollama.sh
+```
+
+### 3. Lancement
+```bash
+python chat_ui/app.py
+# Accès via http://localhost:5000
+```
+
+## � Documentation Étendue
+
+## 📚 Documentation Étendue
+
+- **[Guide Setup Offline](documentation/OFFLINE_SETUP.md)** : Tout savoir sur le mode sans internet.
+- **[Quick Start Guide](documentation/QUICKSTART.md)** : Commands CLI et premiers pas.
+- **[Guide Complet (FR)](documentation/RAG_GUIDE_FR.md)** : Détails techniques et avancés.
+
+## 🛠️ Composants Clés
+
+- `chat_ui/` : Interface Web Workspace premium.
+- `knowledge_base/` : Dossier contenant vos documents sources (PDF, Word, etc.).
+- `rag_application.py` : Moteur hybride gérant la double indexation.
+- `rag_config.py` : Gestionnaire de configuration dynamique.
+- `setup_ollama.sh` : Automate de déploiement pour l'IA locale.
 
 ---
 
-**Author**: AZANGUE LEONEL
+**Auteur**: AZANGUE LEONEL  
+**Version**: 2.0 (Hybrid Edition)  
 **License**: MIT 
 

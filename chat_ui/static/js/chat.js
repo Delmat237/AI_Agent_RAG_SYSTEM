@@ -211,22 +211,73 @@ const modeCloudBtn = document.getElementById('mode-cloud');
 const modeLocalBtn = document.getElementById('mode-local');
 
 /**
- * Mode Management
+ * Connectivity Monitoring (Heartbeat)
  */
-async function fetchCurrentMode() {
-  try {
-    const response = await fetch('/api/settings/mode');
-    const data = await response.json();
-    updateModeUI(data.mode);
-  } catch (error) {
-    console.error('Error fetching mode:', error);
-  }
+let connectivityInterval;
+let lastCloudStatus = true;
+let isAutoSwitching = false;
+
+async function startConnectivityMonitor() {
+  if (connectivityInterval) clearInterval(connectivityInterval);
+
+  connectivityInterval = setInterval(async () => {
+    try {
+      const response = await fetch('/api/health');
+      const status = await response.json();
+
+      const currentMode = modeCloudBtn.classList.contains('active') ? 'cloud' : 'local';
+
+      // Auto Failover: Cloud -> Local
+      if (currentMode === 'cloud' && !status.internet && lastCloudStatus) {
+        console.warn('🌐 Connection lost. Switching to Local mode...');
+        await switchMode('local', true);
+        showNotification("Connexion perdue. Passage en mode Local automatique.", "warning");
+      }
+
+      // Suggest Recovery: Local -> Cloud
+      if (currentMode === 'local' && status.internet && !lastCloudStatus) {
+        console.log('🌐 Connection restored.');
+        showNotification("Connexion rétablie. Le mode Cloud est de nouveau disponible.", "success");
+      }
+
+      lastCloudStatus = status.internet;
+      updateStatusDots(status);
+    } catch (error) {
+      console.error('Heartbeat failed:', error);
+    }
+  }, 15000); // Check every 15s for better responsiveness in demo
 }
 
-async function switchMode(mode) {
-  if (mode === (modeCloudBtn.classList.contains('active') ? 'cloud' : 'local')) return;
+function updateStatusDots(status) {
+  // This could optionally update small green/red dots in the UI
+}
 
-  setIndexing(true);
+function showNotification(message, type = "info") {
+  const toast = document.createElement('div');
+  toast.className = `toast toast-${type}`;
+  toast.innerHTML = `
+        <div class="toast-content">
+            <i class="fas ${type === 'success' ? 'fa-check-circle' : 'fa-exclamation-triangle'}"></i>
+            <span>${message}</span>
+        </div>
+    `;
+  document.body.appendChild(toast);
+
+  // Auto remove
+  setTimeout(() => {
+    toast.classList.add('fade-out');
+    setTimeout(() => toast.remove(), 500);
+  }, 5000);
+}
+
+/**
+ * Mode Management
+ */
+async function switchMode(mode, isAuto = false) {
+  const currentMode = modeCloudBtn.classList.contains('active') ? 'cloud' : 'local';
+  if (mode === currentMode) return;
+
+  if (!isAuto) setIndexing(true);
   try {
     const response = await fetch('/api/settings/mode', {
       method: 'POST',
@@ -237,14 +288,16 @@ async function switchMode(mode) {
 
     if (data.message) {
       updateModeUI(mode);
-      appendMessage(`📌 Mode switched to **${mode.toUpperCase()}**.`, 'in');
+      if (!isAuto) {
+        appendMessage(`📌 Mode switched to **${mode.toUpperCase()}**.`, 'in');
+      }
     } else {
-      alert(data.error);
+      if (!isAuto) alert(data.error);
     }
   } catch (error) {
-    alert("Mode switch failed: " + error.message);
+    if (!isAuto) alert("Mode switch failed: " + error.message);
   } finally {
-    setIndexing(false);
+    if (!isAuto) setIndexing(false);
   }
 }
 
@@ -277,7 +330,15 @@ fileInput.addEventListener('change', handleUpload);
 // Initial Load
 window.addEventListener('load', () => {
   fetchSources();
-  fetchCurrentMode();
+  // Immediate check
+  (async () => {
+    try {
+      const response = await fetch('/api/settings/mode');
+      const data = await response.json();
+      updateModeUI(data.mode);
+    } catch (e) { }
+  })();
+  startConnectivityMonitor();
   userInput.focus();
 });
 

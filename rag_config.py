@@ -59,7 +59,7 @@ class RAGConfig:
     api_base: Optional[str] = None
     
     # Paths
-    docs_folder: str = "./docs"
+    docs_folder: str = "./knowledge_base"
     vector_store_path: str = "./vectorstore/vector_store.json"
     cache_dir: str = "./cache"
     

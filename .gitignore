@@ -26,6 +26,7 @@ share/python-wheels/
 *.egg
 MANIFEST
 
+DEPLOYMENT.md
 # Virtual environments
 venv/
 env/

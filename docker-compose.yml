@@ -1,0 +1,13 @@
+version: '3.8'
+
+services:
+  rag-workspace:
+    build: .
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./knowledge_base:/app/knowledge_base
+      - ./vectorstore:/app/vectorstore
+    env_file:
+      - .env
+    restart: always
