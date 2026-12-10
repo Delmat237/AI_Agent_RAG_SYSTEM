@@ -1,81 +1,123 @@
-# AI Agent Workspace - RAG Hybride & Intelligent 🚀🤖
+# AI Agent Workspace — RAG hybride Cloud / Local
 
-Une plateforme RAG (Retrieval-Augmented Generation) moderne, inspirée par **NotebookLM**, permettant une interaction fluide avec vos documents, que vous soyez connecté au Cloud ou totalement Hors-ligne.
+Plateforme RAG (Retrieval-Augmented Generation) inspirée de **NotebookLM** : posez des questions à vos documents (PDF, Word, Excel, texte) depuis une interface web, en ligne via **OpenRouter** ou hors-ligne via **Ollama**.
 
-## ✨ Nouvelles Fonctionnalités Phares
+Le système maintient un index par mode et bascule automatiquement en local quand la connexion Internet est perdue, puis revient au cloud quand elle est rétablie.
 
-- **Interface Style NotebookLM** : Un espace de travail centré sur vos sources avec barre latérale de gestion et chat interactif.
-- **Workspace Hybride** : Basculez instantanément entre le **Cloud** (OpenRouter) et le **Local** (Ollama).
-- **Basculement Intelligent (Failover)** : Détection automatique de la connexion internet avec passage transparent en mode hors-ligne.
-- **Support Multilingue Natif** : L'IA détecte et répond automatiquement dans la langue de votre question (Français, Anglais, etc.).
-- **Gestion Dynamique des Sources** : Importez, listez et supprimez vos documents directement depuis l'interface web.
+## Fonctionnalités
 
-## 🏗️ Architecture du Système
+- **Espace de travail web** : gestion des sources (import, liste, suppression) et chat.
+- **Mode hybride** : OpenRouter (ou OpenAI) en cloud, Ollama en local, avec un index vectoriel dédié à chaque mode.
+- **Bascule automatique** : surveillance de la connectivité et passage transparent cloud ⇄ local.
+- **Réponses sourcées** : l'IA répond uniquement à partir des documents, dans la langue de la question.
+- **Cache de requêtes** : invalidé automatiquement à chaque réindexation.
+
+## Architecture
 
 ```mermaid
 graph TD
-    User((Utilisateur))
-    WebUI[Interface Workspace]
-    App[Flask Backend]
-    
-    subgraph "Moteurs IA"
+    User((Utilisateur)) <--> WebUI[Interface web]
+    WebUI <--> App[Backend Flask]
+
+    subgraph Moteurs IA
         OR[OpenRouter - Cloud]
         OL[Ollama - Local]
     end
-    
-    subgraph "Knowledge Base"
-        CS[(Cloud Index)]
-        LS[(Local Index)]
+
+    subgraph Index vectoriels
+        CS[(cloud_store.json)]
+        LS[(local_store.json)]
     end
-    
-    User <--> WebUI
-    WebUI <--> App
-    App -- Auto-Switch --- OR
-    App -- Auto-Switch --- OL
+
+    App -- mode cloud --> OR
+    App -- mode local --> OL
     OR <--> CS
     OL <--> LS
 ```
 
-## 🚀 Installation Rapide
+## Installation
 
-### 1. Configuration Cloud
+Prérequis : Python 3.10+, et [Ollama](https://ollama.com) pour le mode hors-ligne.
+
 ```bash
-# Insta-setup des dépendances
-bash setup.sh
-# Configurez votre clé OpenRouter dans le .env
+bash scripts/setup.sh            # venv, dépendances, .env, dossiers
+# Renseignez OPENROUTER_API_KEY (ou OPENAI_API_KEY) dans .env
+bash scripts/setup_ollama.sh     # optionnel : modèles locaux (llama3, nomic-embed-text)
 ```
 
-### 2. Configuration Offline (Ollama)
+Placez vos documents dans `knowledge_base/` ou importez-les depuis l'interface.
+
+## Lancement
+
 ```bash
-# Téléchargement automatique des modèles locaux (Llama3 & Nomic)
-./setup_ollama.sh
+source venv/bin/activate
+python chat_ui/app.py            # http://localhost:5000
 ```
 
-### 3. Lancement
+Avec Docker (Ollama tourne sur la machine hôte) :
+
 ```bash
-python chat_ui/app.py
-# Accès via http://localhost:5000
+docker compose up --build
 ```
 
-## � Documentation Étendue
+En ligne de commande :
 
-## 📚 Documentation Étendue
+```bash
+python rag_system.py init
+python rag_system.py ask --query "Quel est le sujet principal ?"
+python rag_system.py interactive
+```
 
-- **[Guide Setup Offline](documentation/OFFLINE_SETUP.md)** : Tout savoir sur le mode sans internet.
-- **[Quick Start Guide](documentation/QUICKSTART.md)** : Commands CLI et premiers pas.
-- **[Guide Complet (FR)](documentation/RAG_GUIDE_FR.md)** : Détails techniques et avancés.
+## Configuration
 
-## 🛠️ Composants Clés
+Toutes les variables sont documentées dans [`env.example`](env.example). Les principales :
 
-- `chat_ui/` : Interface Web Workspace premium.
-- `knowledge_base/` : Dossier contenant vos documents sources (PDF, Word, etc.).
-- `rag_application.py` : Moteur hybride gérant la double indexation.
-- `rag_config.py` : Gestionnaire de configuration dynamique.
-- `setup_ollama.sh` : Automate de déploiement pour l'IA locale.
+| Variable | Rôle | Défaut |
+|---|---|---|
+| `AI_PROVIDER` | Mode au démarrage : `openrouter`, `openai` ou `ollama` | `openrouter` |
+| `OPENROUTER_API_KEY` / `OPENAI_API_KEY` | Clé du fournisseur cloud | — |
+| `OLLAMA_BASE_URL` | URL du serveur Ollama | `http://localhost:11434/v1` |
+| `DOCS_FOLDER` | Dossier des documents | `./knowledge_base` |
+| `HOST` / `PORT` | Adresse d'écoute du serveur web | `127.0.0.1` / `5000` |
+| `FLASK_DEBUG` | Mode debug (ne jamais activer sur un réseau) | `0` |
 
----
+> L'interface n'a pas d'authentification : ne l'exposez pas (`HOST=0.0.0.0`) sur un réseau non maîtrisé.
 
-**Auteur**: AZANGUE LEONEL  
-**Version**: 2.0 (Hybrid Edition)  
-**License**: MIT 
+## Tests
 
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+Les tests unitaires tournent hors-ligne. Pour vérifier les vrais services :
+
+```bash
+python scripts/check_connectivity.py   # fournisseur défini par AI_PROVIDER
+python scripts/check_openrouter.py     # embeddings + génération OpenRouter
+```
+
+## Structure du projet
+
+```
+├── chat_ui/              # Application Flask (routes, templates, JS/CSS)
+├── rag_application.py    # Recherche vectorielle, cache, génération
+├── rag_system.py         # Construction de l'index, initialisation, CLI
+├── rag_config.py         # Configuration par fournisseur
+├── VectorStore_v2.py     # Chargement, découpage et embedding des documents
+├── knowledge_base/       # Documents sources (non versionnés)
+├── docs/                 # Guides détaillés
+├── notebooks/            # Notebooks de démonstration
+├── scripts/              # Installation et diagnostics
+└── tests/                # Tests unitaires
+```
+
+## Documentation
+
+- [Démarrage rapide](docs/QUICKSTART.md)
+- [Mode hors-ligne](docs/OFFLINE_SETUP.md)
+- [Guide complet (FR)](docs/RAG_GUIDE_FR.md)
+
+## Licence
+
+[MIT](LICENSE) — © 2026 AZANGUE LEONEL
