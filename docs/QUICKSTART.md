@@ -7,14 +7,14 @@ Get our complete RAG system running in 5 minutes!
 You already have the files. Just navigate to the project directory:
 
 ```bash
-cd /path/to/AI_Agent_Demo_Codes
+cd /path/to/AI_Agent_RAG_SYSTEM
 ```
 
 ## Step 2: Setup (2 minutes)
 
 ### Option A: Automated Setup (Recommended)
 ```bash
-bash setup.sh
+bash scripts/setup.sh
 ```
 
 ### Option B: Manual Setup
@@ -23,7 +23,7 @@ bash setup.sh
 pip install -r requirements.txt
 
 # Create config file
-cp .env.example .env
+cp env.example .env
 
 # Add your OpenAI API key to .env
 # Edit .env with your favorite editor
@@ -46,7 +46,7 @@ python rag_system.py init
 ```
 
 This will:
-1. Load documents from `docs/` folder
+1. Load documents from `knowledge_base/` folder
 2. Create embeddings
 3. Save vector store
 
@@ -77,7 +77,7 @@ print(result['answer'])
 
 ### Option 4: Jupyter Notebook
 ```bash
-jupyter notebook RAG_Complete_System.ipynb
+jupyter notebook notebooks/RAG_Complete_System.ipynb
 ```
 
 ## 📚 Common Commands
@@ -123,7 +123,7 @@ python rag_system.py ask --query "Your question?" --context
 ```
 
 ### Tip 3: Add More Documents
-1. Place PDF, DOCX, or TXT files in `docs/` folder
+1. Place PDF, DOCX, or TXT files in `knowledge_base/` folder
 2. Run: `python rag_system.py build --rebuild`
 3. Ask new questions!
 
@@ -153,25 +153,24 @@ rag.initialize()
 ### Issue: Poor results
 **Solutions:**
 1. Try more specific questions
-2. Ensure documents are in `docs/` folder
+2. Ensure documents are in `knowledge_base/` folder
 3. Rebuild vector store: `python rag_system.py build --rebuild`
 4. Use query expansion: `rag.ask(query, use_expansion=True)`
 
 ## 📖 Next Steps
 
-1. **Learn More**: Read `RAG_GUIDE_FR.md` for complete documentation
-2. **See Examples**: Check `examples.py` for 15+ usage patterns
-3. **Explore Notebook**: Open `RAG_Complete_System.ipynb`
-4. **Customize**: Adjust configuration for your needs
-5. **Deploy**: Use CLI or integrate with your application
+1. **Learn More**: Read [RAG_GUIDE_FR.md](RAG_GUIDE_FR.md) for complete documentation
+2. **Explore Notebook**: Open [notebooks/RAG_Complete_System.ipynb](../notebooks/RAG_Complete_System.ipynb)
+3. **Customize**: Adjust configuration for your needs
+4. **Deploy**: Use the web UI, the CLI or Docker
 
 ## 💡 What Just Happened?
 
 Your RAG system:
-1. **Loaded** all documents from `docs/` folder
+1. **Loaded** all documents from `knowledge_base/` folder
 2. **Split** documents into manageable chunks
-3. **Embedded** text using OpenAI's API
-4. **Stored** embeddings in `vector_store.json`
+3. **Embedded** text using the configured provider
+4. **Stored** embeddings in `vectorstore/cloud_store.json` (or `local_store.json` for Ollama)
 5. **Enabled** similarity search and AI responses
 
 ## 🎓 Understanding RAG
@@ -193,7 +192,7 @@ Answer Based on Your Documents
 ## 🚀 Ready to Deploy?
 
 ### Web Application
-See `examples.py` for Flask/FastAPI integration examples
+Run `python chat_ui/app.py` and open http://localhost:5000 (see `chat_ui/app.py` for the Flask integration)
 
 ### Import as Module
 ```python
@@ -213,10 +212,9 @@ results = rag.rag_app.batch_ask(questions)
 ## 📞 Need Help?
 
 1. Check `.env` is configured correctly
-2. Verify documents are in `docs/` folder
+2. Verify documents are in `knowledge_base/` folder
 3. Read error messages carefully
-4. Check `RAG_GUIDE_FR.md` for detailed help
-5. Look at `examples.py` for usage patterns
+4. Check [RAG_GUIDE_FR.md](RAG_GUIDE_FR.md) for detailed help
 
 ---
 
@@ -231,7 +229,6 @@ results = rag.rag_app.batch_ask(questions)
 
 For more information, see:
 - [RAG_GUIDE_FR.md](RAG_GUIDE_FR.md) - Complete documentation in French
-- [examples.py](examples.py) - 15+ usage examples
-- [RAG_Complete_System.ipynb](RAG_Complete_System.ipynb) - Interactive notebook
+- [RAG_Complete_System.ipynb](../notebooks/RAG_Complete_System.ipynb) - Interactive notebook
 
 **Happy questioning! 🚀**

@@ -1,4 +1,5 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -euo pipefail
 
 # Setup Ollama for RAG System
 # This script pulls the necessary models for offline mode
@@ -19,4 +20,4 @@ echo "📥 Pulling Generation Model (llama3)..."
 ollama pull llama3
 
 echo "✨ All models are ready for offline mode!"
-echo "🚀 You can now switch your .env to AI_PROVIDER=ollama"
+echo "🚀 Local mode is available (or set AI_PROVIDER=ollama in .env to start in local mode)"

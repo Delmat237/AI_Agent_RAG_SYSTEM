@@ -1,16 +1,23 @@
+"""
+Check that the configured provider answers a chat completion.
+
+Usage: python scripts/check_connectivity.py   (uses AI_PROVIDER from .env)
+"""
+
 import os
-from openai import OpenAI
-from dotenv import load_dotenv
 import sys
 
-# Add parent directory to sys.path
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '.')))
+from dotenv import load_dotenv
+from openai import OpenAI
 
-from rag_config import RAGConfig
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, PROJECT_ROOT)
+load_dotenv(os.path.join(PROJECT_ROOT, '.env'))
 
-load_dotenv()
+from rag_config import RAGConfig  # noqa: E402
 
-def test_connectivity():
+
+def check_connectivity():
     config = RAGConfig.from_env()
     print(f"🔍 Testing provider: {config.provider}")
     print(f"🔍 API Base: {config.api_base}")
@@ -38,4 +45,4 @@ def test_connectivity():
             print("💡 Tip: Check your internet connection or API key.")
 
 if __name__ == "__main__":
-    test_connectivity()
+    check_connectivity()

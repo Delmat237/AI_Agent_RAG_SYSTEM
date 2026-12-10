@@ -37,23 +37,20 @@ Ce projet fournit un **système RAG (Retrieval-Augmented Generation) complet et 
 ## 📁 Structure du projet
 
 ```
-AI_Agent_Demo_Codes/
+AI_Agent_RAG_SYSTEM/
 ├── rag_config.py                 # Configuration centralisée
-├── rag_application.py            # Application RAG principale
-├── rag_system.py                 # Gestionnaire du système
+├── rag_application.py            # Recherche et génération
+├── rag_system.py                 # Gestionnaire du système + CLI
 ├── VectorStore_v2.py             # Création du store vectoriel
-├── querykb_v2.py                 # Requêtage du store vectoriel
-├── RAG_Complete_System.ipynb     # Notebook de démonstration
-├── docs/                         # Dossier des documents
-│   ├── Cours_GestionProjet_2025.pdf
-│   ├── Programme_ETIIAC_2025_v3.pdf
-│   └── ETIIAC_2025_forRAG.pdf
-├── vectorstore/                  # Vecteurs stockés
-│   └── vector_store.json
+├── chat_ui/                      # Interface web Flask
+├── knowledge_base/               # Vos documents (non versionnés)
+├── vectorstore/                  # Index cloud_store.json / local_store.json
 ├── cache/                        # Cache des requêtes
-│   └── query_cache.json
+├── notebooks/                    # Notebooks de démonstration
+├── scripts/                      # Installation et diagnostics
+├── tests/                        # Tests unitaires
 ├── requirements.txt              # Dépendances
-└── .env.example                  # Variables d'environnement
+└── env.example                   # Variables d'environnement
 ```
 
 ## 🚀 Démarrage rapide
@@ -111,7 +108,7 @@ print(result['sources'])
 
 #### Option C: Via Notebook
 
-Ouvrez `RAG_Complete_System.ipynb` et exécutez les cellules séquentiellement.
+Ouvrez `notebooks/RAG_Complete_System.ipynb` et exécutez les cellules séquentiellement.
 
 ## 📚 Guide d'utilisation avancée
 
@@ -284,7 +281,7 @@ rag.build_vector_store(rebuild=True)
 
 ### Processus de construction
 
-1. 📄 Charge tous les documents du dossier `docs/`
+1. 📄 Charge tous les documents du dossier `knowledge_base/`
 2. 🧩 Divise chaque document en chunks (avec chevauchement)
 3. 🔗 Crée les embeddings pour chaque chunk
 4. 💾 Sauvegarde le store en JSON
@@ -443,7 +440,7 @@ rag.interactive_session()
 Pour toute question ou problème:
 1. Consultez la section "Dépannage"
 2. Vérifiez vos clés API et variables d'environnement
-3. Assurez-vous que les documents sont dans le dossier `docs/`
+3. Assurez-vous que les documents sont dans le dossier `knowledge_base/`
 4. Consultez les logs (activez `verbose=True`)
 
 ## 🎓 Prochaines étapes

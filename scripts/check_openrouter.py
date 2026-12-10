@@ -1,11 +1,24 @@
+"""
+Check OpenRouter embeddings and chat completion with the key from .env.
+
+Usage: python scripts/check_openrouter.py
+"""
+
 import os
-from rag_config import RAGConfig
-from rag_application import RAGApplication
+import sys
+
 from dotenv import load_dotenv
 
-def test_openrouter():
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, PROJECT_ROOT)
+load_dotenv(os.path.join(PROJECT_ROOT, '.env'))
+
+from rag_config import RAGConfig  # noqa: E402
+from rag_application import RAGApplication  # noqa: E402
+
+
+def check_openrouter():
     print("Testing OpenRouter Integration...")
-    load_dotenv()
     
     # 1. Manually configure for OpenRouter
     # Note: We use openai/text-embedding-3-small as the model name for OpenRouter
@@ -49,4 +62,4 @@ def test_openrouter():
         print(f"❌ Test failed: {e}")
 
 if __name__ == "__main__":
-    test_openrouter()
+    check_openrouter()
