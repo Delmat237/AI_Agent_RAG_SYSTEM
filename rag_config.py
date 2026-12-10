@@ -12,6 +12,26 @@ import os
 from dataclasses import dataclass
 from typing import Optional
 
+# Racine du projet : les chemins relatifs sont résolus depuis ici,
+# quel que soit le dossier courant au lancement.
+PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+
+
+def resolve_path(path: str) -> str:
+    """Rend un chemin absolu, relatif à la racine du projet."""
+    if os.path.isabs(path):
+        return path
+    return os.path.normpath(os.path.join(PROJECT_ROOT, path))
+
+
+def _env_flag(*names: str, default: bool = True) -> bool:
+    """Lit le premier booléen défini parmi plusieurs variables d'environnement."""
+    for name in names:
+        value = os.getenv(name)
+        if value is not None:
+            return value.strip().lower() in ("1", "true", "yes", "on")
+    return default
+
 
 @dataclass
 class EmbeddingConfig:
@@ -41,7 +61,7 @@ class SearchConfig:
 class GenerationConfig:
     """Configuration for response generation."""
     model: str = os.getenv("GENERATION_MODEL", "gpt-4o-mini")
-    temperature: float = 0.7
+    temperature: float = 0.2  # bas pour des réponses factuelles
     max_tokens: int = 2000
     top_p: float = 0.9
 
@@ -99,6 +119,11 @@ class RAGConfig:
             else: # openai
                 self.api_base = "https://api.openai.com/v1"
         
+        # Resolve relative paths against the project root
+        self.docs_folder = resolve_path(self.docs_folder)
+        self.vector_store_path = resolve_path(self.vector_store_path)
+        self.cache_dir = resolve_path(self.cache_dir)
+
         # Set provider-specific vector store paths to avoid model mismatch
         store_dir = os.path.dirname(self.vector_store_path)
         if self.provider == "ollama":
@@ -116,41 +141,45 @@ class RAGConfig:
         return self.openai_api_key or ""
     
     @classmethod
-    def from_env(cls):
-        """Create configuration from environment variables."""
-        provider = os.getenv("AI_PROVIDER", "openai").lower()
-        
-        # Determine defaults based on provider
-        if provider == "ollama":
-            default_base = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
-            default_embed = "nomic-embed-text"
-            default_gen = "llama3"
-        elif provider == "openrouter":
-            default_base = "https://openrouter.ai/api/v1"
-            default_embed = "text-embedding-3-small"
-            default_gen = "meta-llama/llama-3.1-8b-instruct:free"
-        else: # openai
-            default_base = "https://api.openai.com/v1"
-            default_embed = "text-embedding-3-small"
-            default_gen = "gpt-4o-mini"
+    def from_env(cls, provider: Optional[str] = None):
+        """
+        Create configuration from environment variables.
 
-        # Explicit overrides from env
-        api_base = os.getenv("API_BASE", default_base)
-        embed_model = os.getenv("EMBEDDING_MODEL", default_embed)
-        gen_model = os.getenv("GENERATION_MODEL", default_gen)
+        Args:
+            provider: Force a provider ("openai", "openrouter", "ollama")
+                instead of reading AI_PROVIDER. Avoids mutating os.environ.
+        """
+        provider = (provider or os.getenv("AI_PROVIDER", "openai")).lower()
+
+        # Model/base overrides are provider-specific so that cloud settings
+        # never leak into the local (Ollama) index and vice versa.
+        if provider == "ollama":
+            api_base = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+            embed_model = os.getenv("OLLAMA_EMBEDDING_MODEL", "nomic-embed-text")
+            gen_model = os.getenv("OLLAMA_GENERATION_MODEL", "llama3")
+        elif provider == "openrouter":
+            api_base = os.getenv("API_BASE", "https://openrouter.ai/api/v1")
+            embed_model = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
+            gen_model = os.getenv("GENERATION_MODEL", "meta-llama/llama-3.1-8b-instruct:free")
+        else:  # openai
+            api_base = os.getenv("API_BASE", "https://api.openai.com/v1")
+            embed_model = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
+            gen_model = os.getenv("GENERATION_MODEL", "gpt-4o-mini")
 
         return cls(
             provider=provider,
             api_base=api_base,
             embedding=EmbeddingConfig(model=embed_model),
             generation=GenerationConfig(model=gen_model),
-            docs_folder=os.getenv("DOCS_FOLDER", "./docs"),
+            docs_folder=os.getenv("DOCS_FOLDER", "./knowledge_base"),
             vector_store_path=os.getenv("VECTOR_STORE_PATH", "./vectorstore/vector_store.json"),
+            cache_dir=os.getenv("CACHE_DIR", "./cache"),
             openai_api_key=os.getenv("OPENAI_API_KEY"),
             openrouter_api_key=os.getenv("OPENROUTER_API_KEY"),
-            use_cache=os.getenv("ENABLE_CACHE", "1") == "1"
+            use_cache=_env_flag("ENABLE_CACHE", "USE_CACHE"),
+            verbose=_env_flag("VERBOSE"),
         )
-    
+
     def validate(self) -> bool:
         """Validate that all required keys are set."""
         if not self.active_api_key:
