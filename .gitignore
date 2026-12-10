@@ -52,6 +52,11 @@ desktop.ini
 
 # Project specific
 vectorstore/*.json
+
+# Caches (query cache contains questions and document excerpts)
+cache/
+.cache/
+.virtual_documents/
 # Uncomment the line below if you want to ignore the entire vectorstore folder
 # vectorstore/
 
