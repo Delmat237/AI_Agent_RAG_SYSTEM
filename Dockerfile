@@ -23,7 +23,9 @@ COPY . .
 # Set environment variables
 ENV FLASK_APP=chat_ui/app.py
 ENV FLASK_RUN_HOST=0.0.0.0
+ENV HOST=0.0.0.0
 ENV PORT=5000
+ENV FLASK_DEBUG=0
 
 # Expose the port the app runs on
 EXPOSE 5000

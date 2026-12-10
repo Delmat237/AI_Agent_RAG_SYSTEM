@@ -10,4 +10,11 @@ services:
       - ./vectorstore:/app/vectorstore
     env_file:
       - .env
+    environment:
+      # Inside the container, "localhost" is the container itself:
+      # reach the Ollama server running on the host machine instead.
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
+      - FLASK_DEBUG=0
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: always
