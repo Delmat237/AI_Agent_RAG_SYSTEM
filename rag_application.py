@@ -59,6 +59,7 @@ class RAGApplication:
         # Load vector store
         self.vector_store = None
         self.vector_store_stats = {}
+        self._embedding_matrix = None  # (n_chunks, dim), lignes normalisées
         
         # Initialize cache
         self.query_cache = {}
@@ -100,8 +101,9 @@ Format your answer in a clear, structured way with proper formatting."""
             with open(path, 'r', encoding='utf-8') as f:
                 self.vector_store = json.load(f)
             
-            # Calculate statistics
+            # Calculate statistics and the normalized embedding matrix
             self._compute_store_stats()
+            self._build_embedding_matrix()
             
             if self.config.verbose:
                 print(f"✅ Vector store loaded: {len(self.vector_store)} chunks")
@@ -112,6 +114,16 @@ Format your answer in a clear, structured way with proper formatting."""
             print(f"❌ Error loading vector store: {e}")
             return False
     
+    def _build_embedding_matrix(self):
+        """Pré-calcule la matrice d'embeddings normalisés pour une recherche vectorisée."""
+        if not self.vector_store:
+            self._embedding_matrix = None
+            return
+        matrix = np.asarray([item["embedding"] for item in self.vector_store], dtype=np.float32)
+        norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        self._embedding_matrix = matrix / norms
+
     def _compute_store_stats(self):
         """Compute statistics about the vector store."""
         if not self.vector_store:
@@ -132,9 +144,22 @@ Format your answer in a clear, structured way with proper formatting."""
             'sources': list(sources)
         }
     
-    def _generate_query_hash(self, query: str, top_k: int) -> str:
-        """Generate a hash for query caching."""
-        cache_key = f"{query}#{top_k}"
+    def _generate_query_hash(self, query: str, top_k: int, use_expansion: bool = False) -> str:
+        """
+        Generate a hash for query caching.
+
+        The key includes the provider and embedding model so that results
+        computed against the cloud store are never served in local mode
+        (and vice versa), plus every parameter that changes the results.
+        """
+        cache_key = "#".join([
+            self.config.provider,
+            self.config.embedding.model,
+            query,
+            str(top_k),
+            str(self.config.search.similarity_threshold),
+            "exp" if use_expansion else "noexp",
+        ])
         return hashlib.md5(cache_key.encode()).hexdigest()
     
     def _load_cache(self):
@@ -144,7 +169,8 @@ Format your answer in a clear, structured way with proper formatting."""
             try:
                 with open(cache_file, 'r', encoding='utf-8') as f:
                     self.query_cache = json.load(f)
-            except:
+            except (OSError, json.JSONDecodeError) as e:
+                print(f"⚠️  Could not read cache, starting empty: {e}")
                 self.query_cache = {}
     
     def _save_cache(self):
@@ -214,15 +240,19 @@ Question: {query}"""
         Returns:
             List of tuples: (similarity_score, text, metadata)
         """
-        if not self.vector_store:
+        if self.vector_store is None:
             raise ValueError("Vector store not loaded")
         
         top_k = top_k or self.config.search.top_k
+
+        # Empty knowledge base: nothing to search (and no API call needed)
+        if self._embedding_matrix is None:
+            return []
         
         # Check cache
-        cache_key = self._generate_query_hash(query, top_k)
+        cache_key = self._generate_query_hash(query, top_k, use_expansion)
         if self.config.use_cache and cache_key in self.query_cache:
-            return self.query_cache[cache_key]
+            return [tuple(r) for r in self.query_cache[cache_key]]
         
         # Prepare queries
         queries = self._expand_query(query) if use_expansion else [query]
@@ -236,18 +266,26 @@ Question: {query}"""
                 input=[q]
             ).data[0].embedding
             
-            # Compute similarities
-            similarities = []
-            for item in self.vector_store:
-                score = self.cosine_similarity(query_emb, item["embedding"])
-                if score >= self.config.search.similarity_threshold:
-                    similarities.append((
-                        score,
-                        item["text"],
-                        item.get("metadata", {})
-                    ))
-            
-            all_results.extend(similarities)
+            # Compute all similarities at once (vectorized cosine)
+            q = np.asarray(query_emb, dtype=np.float32)
+            q_norm = np.linalg.norm(q)
+            if q_norm == 0:
+                continue
+            if q.shape[0] != self._embedding_matrix.shape[1]:
+                raise ValueError(
+                    f"Embedding dimension mismatch: query={q.shape[0]}, "
+                    f"store={self._embedding_matrix.shape[1]}. "
+                    "Rebuild the vector store for this provider."
+                )
+            scores = self._embedding_matrix @ (q / q_norm)
+            threshold = self.config.search.similarity_threshold
+            for idx in np.nonzero(scores >= threshold)[0]:
+                item = self.vector_store[idx]
+                all_results.append((
+                    float(scores[idx]),
+                    item["text"],
+                    item.get("metadata", {})
+                ))
         
         # Deduplicate and sort by similarity
         seen = set()
@@ -289,7 +327,7 @@ Question: {query}"""
             - sources: List of source documents
             - metadata: Additional metadata
         """
-        if not self.vector_store:
+        if self.vector_store is None:
             raise ValueError("Vector store not loaded. Call load_vector_store() first.")
         
         # Retrieve documents
@@ -314,25 +352,22 @@ Question: {query}"""
         
         context = "\n\n---\n\n".join(context_parts)
         
-        # Build prompt
+        # Build prompt: instructions + context in the system message,
+        # the question alone in the user message (no duplicated instructions)
         system = system_prompt or self.system_prompt_template
-        full_prompt = f"""{system}
+        system_with_context = f"""{system}
 
 ## Knowledge Base Context:
 
-{context}
-
----
-
-Please answer the following question based on the context above. Re-use the user's language for the final response:"""
+{context}"""
         
         # Generate response
         try:
             response = self.client.chat.completions.create(
                 model=self.config.generation.model,
                 messages=[
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": f"{full_prompt}\n\nQuestion: {query}"}
+                    {"role": "system", "content": system_with_context},
+                    {"role": "user", "content": f"Question: {query}"}
                 ],
                 temperature=self.config.generation.temperature,
                 max_tokens=self.config.generation.max_tokens,

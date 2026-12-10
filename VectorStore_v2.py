@@ -348,8 +348,9 @@ class VectorStore:
             print(f"✅ Vector store saved to {vector_store_path}")
         except PermissionError:
             print(f"❌ Permission denied. Make sure {vector_store_path} is not open in another program.")
+            raise
 
-    def exract_save_vector_store(self, store, kb_folder: str, vector_store_path: str):
+    def extract_save_vector_store(self, kb_folder: str, vector_store_path: str):
         """
         Complete pipeline to extract, process, and save a vector store.
         
@@ -360,7 +361,6 @@ class VectorStore:
         4. Save the complete vector store to disk
         
         Args:
-            store: Self-reference for method chaining
             kb_folder (str): Path to the knowledge base folder
             vector_store_path (str): Path where the vector store should be saved
         
@@ -375,10 +375,10 @@ class VectorStore:
         all_embeddings = []
         for doc in docs:  # Each doc is {"page_content": ..., "metadata": {...}}
             # Split document into chunks while preserving metadata
-            chunks = store.chunk_text(doc)
+            chunks = self.chunk_text(doc)
             
             # Create embeddings for the chunks
-            doc_embeddings = store.embed_chunks(chunks)
+            doc_embeddings = self.embed_chunks(chunks)
             
             # Add to the complete collection
             all_embeddings.extend(doc_embeddings)

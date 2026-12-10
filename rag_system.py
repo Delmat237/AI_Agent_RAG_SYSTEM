@@ -34,6 +34,7 @@ class RAGSystem:
         self.config = config or RAGConfig.from_env()
         self.vector_store = None
         self.rag_app = None
+        self.last_error: Optional[str] = None
     
     def build_vector_store(self, rebuild: bool = False, silent: bool = False) -> bool:
         """
@@ -73,18 +74,31 @@ class RAGSystem:
             )
             
             # Build the store
-            builder.exract_save_vector_store(
-                builder,
+            os.makedirs(self.config.docs_folder, exist_ok=True)
+            builder.extract_save_vector_store(
                 self.config.docs_folder,
                 store_path
             )
+
+            # The documents changed: every cached search result is stale
+            # (for all providers, since they share the same documents).
+            self.clear_query_cache()
             
             print("✅ Vector store built successfully")
             return True
         
         except Exception as e:
+            self.last_error = f"{self.config.provider}: {e}"
             print(f"❌ Error building vector store: {e}")
             return False
+
+    def clear_query_cache(self):
+        """Delete the persisted query cache and the in-memory one."""
+        cache_file = os.path.join(self.config.cache_dir, 'query_cache.json')
+        if os.path.exists(cache_file):
+            os.remove(cache_file)
+        if self.rag_app:
+            self.rag_app.query_cache = {}
     
     def initialize(self, rebuild: bool = False, silent: bool = True) -> bool:
         """
@@ -98,6 +112,7 @@ class RAGSystem:
             bool: True if successful
         """
         print("🚀 Initializing RAG System...")
+        self.last_error = None
         
         # Build vector store if needed
         if not os.path.exists(self.config.vector_store_path):
@@ -108,10 +123,18 @@ class RAGSystem:
                 return False
         
         # Initialize RAG application
-        self.rag_app = RAGApplication(self.config)
+        try:
+            self.rag_app = RAGApplication(self.config)
+        except Exception as e:
+            self.rag_app = None
+            self.last_error = f"{self.config.provider}: {e}"
+            print(f"❌ Error initializing RAG application: {e}")
+            return False
         
         # Load vector store
         if not self.rag_app.load_vector_store():
+            self.last_error = f"{self.config.provider}: vector store could not be loaded"
+            self.rag_app = None
             return False
         
         print("✅ RAG System initialized successfully!")
