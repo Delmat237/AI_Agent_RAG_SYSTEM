@@ -14,14 +14,29 @@ const indexingOverlay = document.getElementById('indexing-overlay');
 const sourcesList = document.getElementById('sources-list');
 
 /**
+ * Escapes HTML special characters (prevents XSS from LLM answers,
+ * document content or file names).
+ */
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
  * Appends a message to the chat container
  */
 function appendMessage(text, type = 'in') {
   const messageDiv = document.createElement('div');
   messageDiv.className = `message ${type}`;
 
-  // Convert line breaks and basic formatting
-  const formattedText = text.replace(/\n/g, '<br>');
+  // Escape first, then apply basic formatting (bold + line breaks)
+  const formattedText = escapeHtml(text)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\n/g, '<br>');
   messageDiv.innerHTML = formattedText;
 
   messagesContainer.appendChild(messageDiv);
@@ -84,19 +99,23 @@ function renderSources(sources) {
   }
 
   sourcesList.innerHTML = sources.map(source => `
-        <div class="source-card" title="${source.name}">
+        <div class="source-card" title="${escapeHtml(source.name)}">
             <div class="source-icon">
                 <i class="fas ${getFileIcon(source.type)}"></i>
             </div>
             <div class="source-info">
-                <h4>${source.name}</h4>
+                <h4>${escapeHtml(source.name)}</h4>
                 <span>${formatSize(source.size)}</span>
             </div>
-            <button class="delete-source-btn" onclick="deleteSource('${source.name}')">
+            <button class="delete-source-btn" data-filename="${escapeHtml(source.name)}">
                 <i class="fas fa-trash-alt"></i>
             </button>
         </div>
     `).join('');
+
+  sourcesList.querySelectorAll('.delete-source-btn').forEach(btn => {
+    btn.addEventListener('click', () => deleteSource(btn.dataset.filename));
+  });
 }
 
 function getFileIcon(type) {
@@ -129,9 +148,10 @@ async function deleteSource(filename) {
       body: JSON.stringify({ filename })
     });
     const data = await response.json();
-    if (data.status === 'success') {
+    if (data.status === 'success' || data.status === 'partial') {
       await fetchSources();
       appendMessage(`🗑️ Source "${filename}" supprimée avec succès.`, 'in');
+      showWarnings(data.warnings);
     } else {
       alert(`Erreur: ${data.error}`);
     }
@@ -139,6 +159,15 @@ async function deleteSource(filename) {
     alert(`Erreur réseau: ${error.message}`);
   } finally {
     setIndexing(false);
+  }
+}
+
+/**
+ * Displays indexing warnings (e.g. local index failed because Ollama is off)
+ */
+function showWarnings(warnings) {
+  if (warnings && warnings.length) {
+    appendMessage(`⚠️ ${warnings.join('\n⚠️ ')}`, 'err');
   }
 }
 
@@ -160,9 +189,10 @@ async function handleUpload() {
     });
 
     const data = await response.json();
-    if (data.status === 'success') {
+    if (data.status === 'success' || data.status === 'partial') {
       await fetchSources();
       appendMessage(`✅ "${file.name}" a été ajouté à vos sources.`, 'in');
+      showWarnings(data.warnings);
     } else {
       appendMessage(`❌ Échec de l'upload: ${data.error}`, 'err');
     }
@@ -215,7 +245,7 @@ const modeLocalBtn = document.getElementById('mode-local');
  */
 let connectivityInterval;
 let lastCloudStatus = true;
-let isAutoSwitching = false;
+let autoSwitchedToLocal = false;
 
 async function startConnectivityMonitor() {
   if (connectivityInterval) clearInterval(connectivityInterval);
@@ -230,14 +260,23 @@ async function startConnectivityMonitor() {
       // Auto Failover: Cloud -> Local
       if (currentMode === 'cloud' && !status.internet && lastCloudStatus) {
         console.warn('🌐 Connection lost. Switching to Local mode...');
-        await switchMode('local', true);
-        showNotification("Connexion perdue. Passage en mode Local automatique.", "warning");
+        if (await switchMode('local', true)) {
+          autoSwitchedToLocal = true;
+          showNotification("Connexion perdue. Passage en mode Local automatique.", "warning");
+        } else {
+          showNotification("Connexion perdue et mode Local indisponible (Ollama ?).", "warning");
+        }
       }
 
-      // Suggest Recovery: Local -> Cloud
+      // Recovery: Local -> Cloud (automatic only if we left Cloud automatically)
       if (currentMode === 'local' && status.internet && !lastCloudStatus) {
         console.log('🌐 Connection restored.');
-        showNotification("Connexion rétablie. Le mode Cloud est de nouveau disponible.", "success");
+        if (autoSwitchedToLocal && await switchMode('cloud', true)) {
+          autoSwitchedToLocal = false;
+          showNotification("Connexion rétablie. Retour automatique en mode Cloud.", "success");
+        } else {
+          showNotification("Connexion rétablie. Le mode Cloud est de nouveau disponible.", "success");
+        }
       }
 
       lastCloudStatus = status.internet;
@@ -258,7 +297,7 @@ function showNotification(message, type = "info") {
   toast.innerHTML = `
         <div class="toast-content">
             <i class="fas ${type === 'success' ? 'fa-check-circle' : 'fa-exclamation-triangle'}"></i>
-            <span>${message}</span>
+            <span>${escapeHtml(message)}</span>
         </div>
     `;
   document.body.appendChild(toast);
@@ -275,7 +314,8 @@ function showNotification(message, type = "info") {
  */
 async function switchMode(mode, isAuto = false) {
   const currentMode = modeCloudBtn.classList.contains('active') ? 'cloud' : 'local';
-  if (mode === currentMode) return;
+  if (mode === currentMode) return true;
+  if (!isAuto) autoSwitchedToLocal = false;  // manual choice wins
 
   if (!isAuto) setIndexing(true);
   try {
@@ -291,11 +331,13 @@ async function switchMode(mode, isAuto = false) {
       if (!isAuto) {
         appendMessage(`📌 Mode switched to **${mode.toUpperCase()}**.`, 'in');
       }
-    } else {
-      if (!isAuto) alert(data.error);
+      return true;
     }
+    if (!isAuto) alert(data.error);
+    return false;
   } catch (error) {
     if (!isAuto) alert("Mode switch failed: " + error.message);
+    return false;
   } finally {
     if (!isAuto) setIndexing(false);
   }
@@ -342,5 +384,3 @@ window.addEventListener('load', () => {
   userInput.focus();
 });
 
-// Expose deleteSource to window for onclick
-window.deleteSource = deleteSource;

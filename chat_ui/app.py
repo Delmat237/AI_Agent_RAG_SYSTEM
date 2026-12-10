@@ -1,9 +1,12 @@
 import os
 import sys
-from flask import Flask, render_template, request, jsonify
+import threading
+import traceback
 from datetime import datetime
-from dotenv import load_dotenv
 
+import requests
+from dotenv import load_dotenv
+from flask import Flask, render_template, request, jsonify
 from werkzeug.utils import secure_filename
 
 # Add parent directory to sys.path to allow importing from root
@@ -12,244 +15,294 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 # Load environment variables from .env file at the project root
 load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'))
 
+from rag_config import RAGConfig  # noqa: E402
+
 app = Flask(__name__, template_folder='templates', static_folder='static')
 
-# Configuration for file uploads
+# Upload limits
 ALLOWED_EXTENSIONS = {'pdf', 'docx', 'txt', 'xlsx', 'xls', 'json'}
+app.config['MAX_CONTENT_LENGTH'] = int(os.environ.get('MAX_UPLOAD_MB', '50')) * 1024 * 1024
+
+# Hybrid mode: which provider serves each mode
+_startup_provider = os.environ.get('AI_PROVIDER', 'openrouter').lower()
+CLOUD_PROVIDER = os.environ.get(
+    'CLOUD_PROVIDER',
+    _startup_provider if _startup_provider in ('openai', 'openrouter') else 'openrouter'
+).lower()
+LOCAL_PROVIDER = 'ollama'
+MODE_TO_PROVIDER = {'cloud': CLOUD_PROVIDER, 'local': LOCAL_PROVIDER}
+
+# Serializes indexing and mode switches (shared RAG instance + files on disk)
+rag_lock = threading.Lock()
+
 
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
+
+def get_docs_folder():
+    """Docs folder, identical for every provider."""
+    return RAGConfig.from_env(CLOUD_PROVIDER).docs_folder
+
+
+def make_rag(provider):
+    from rag_system import RAGSystem
+    return RAGSystem(RAGConfig.from_env(provider))
+
+
+def activate(provider, rebuild=False):
+    """Create and initialize a RAG instance for `provider`, then publish it."""
+    rag = make_rag(provider)
+    ready = bool(rag.initialize(rebuild=rebuild))
+    app.config['RAG_INSTANCE'] = rag
+    app.config['RAG_READY'] = ready
+    return rag, ready
+
+
+def reindex_all():
+    """
+    Rebuild the cloud AND local vector stores from the docs folder, then
+    reload the active mode. Returns a list of error messages (empty if OK).
+    Must be called with rag_lock held.
+    """
+    errors = []
+    for mode, provider in MODE_TO_PROVIDER.items():
+        print(f"🔄 Indexing for {mode} ({provider})...")
+        rag = make_rag(provider)
+        if not rag.build_vector_store(rebuild=True, silent=True):
+            errors.append(f"Indexation {mode} échouée ({rag.last_error})")
+
+    current = app.config.get('RAG_INSTANCE')
+    provider = current.config.provider if current else CLOUD_PROVIDER
+    rag, ready = activate(provider)
+    if not ready:
+        errors.append(f"Rechargement du mode actif échoué ({rag.last_error})")
+    return errors
+
+
+def current_mode():
+    rag = app.config.get('RAG_INSTANCE')
+    provider = rag.config.provider if rag else CLOUD_PROVIDER
+    return 'local' if provider == LOCAL_PROVIDER else 'cloud'
+
+
 # Initialize RAG integration - Defaulting to enabled
 ENABLE_RAG = os.environ.get('ENABLE_RAG', '1') in ('1', 'true', 'True')
+app.config['RAG_ENABLED'] = ENABLE_RAG
+app.config['RAG_READY'] = False
+app.config['RAG_INSTANCE'] = None
 print(f"🔍 Checking RAG Integration (ENABLE_RAG={ENABLE_RAG})...")
 
-# ... (RAG initialization code) ...
-# Actually I need to keep the initialization code here.
-
 if ENABLE_RAG:
+    startup_provider = LOCAL_PROVIDER if _startup_provider == LOCAL_PROVIDER else CLOUD_PROVIDER
     try:
-        from rag_system import RAGSystem
-        rag = RAGSystem()
-        
+        rag, ready = activate(startup_provider)
         print(f"🔍 Provider: {rag.config.provider}")
         print(f"🔍 API Key Present: {'Yes' if rag.config.active_api_key else 'No'}")
-        
-        # initialize may be heavy; attempt to initialize but don't crash the app on failure
-        initialized = rag.initialize()
-        app.config['RAG_ENABLED'] = True
-        app.config['RAG_READY'] = bool(initialized)
-        app.config['RAG_INSTANCE'] = rag
-        
-        if initialized:
+        if ready:
             print('✅ RAG integration enabled and ready')
         else:
-            print('⚠️ RAG integration enabled but initialization failed (Check vector store path)')
+            print(f'⚠️ RAG integration enabled but initialization failed: {rag.last_error}')
     except Exception as e:
-        app.config['RAG_ENABLED'] = True
-        app.config['RAG_READY'] = False
-        app.config['RAG_INSTANCE'] = None
         print(f'❌ Failed to enable RAG integration: {e}')
+
+
+def rag_disabled_response():
+    return jsonify({"error": "RAG system not enabled"}), 503
+
 
 @app.route('/')
 def index():
     return render_template('index.html')
 
+
 @app.route('/api/upload', methods=['POST'])
 def upload_file():
-    if not app.config.get('RAG_ENABLED') or not app.config.get('RAG_INSTANCE'):
-        return jsonify({"error": "RAG system not enabled"}), 500
+    if not app.config.get('RAG_ENABLED'):
+        return rag_disabled_response()
 
     if 'file' not in request.files:
         return jsonify({"error": "No file part"}), 400
-    
+
     file = request.files['file']
     if file.filename == '':
         return jsonify({"error": "No selected file"}), 400
-    
-    if file and allowed_file(file.filename):
-        filename = secure_filename(file.filename)
-        rag_instance = app.config['RAG_INSTANCE']
-        upload_path = os.path.join(rag_instance.config.docs_folder, filename)
-        
-        # Ensure directory exists
-        os.makedirs(os.path.dirname(upload_path), exist_ok=True)
-        file.save(upload_path)
-        
-        # Trigger DUAL re-indexing for Hybrid Mode
+
+    if not allowed_file(file.filename):
+        return jsonify({"error": "Format de fichier non supporté"}), 400
+
+    filename = secure_filename(file.filename)
+    if not filename or not allowed_file(filename):
+        return jsonify({"error": "Nom de fichier invalide"}), 400
+
+    with rag_lock:
+        docs_folder = get_docs_folder()
+        os.makedirs(docs_folder, exist_ok=True)
+        file.save(os.path.join(docs_folder, filename))
+
         try:
             print(f"🔄 Hybrid Indexing: {filename}")
-            current_provider = rag_instance.config.provider
-            
-            # 1. Index for OpenRouter (Cloud)
-            print("🚀 Indexing for Cloud...")
-            os.environ['AI_PROVIDER'] = 'openrouter'
-            rag_instance.config = rag_instance.config.from_env()
-            rag_instance.initialize(rebuild=True)
-            
-            # 2. Index for Ollama (Local)
-            print("🏠 Indexing for Local (Ollama)...")
-            os.environ['AI_PROVIDER'] = 'ollama'
-            rag_instance.config = rag_instance.config.from_env()
-            try:
-                rag_instance.initialize(rebuild=True)
-            except Exception as e:
-                print(f"⚠️ Local indexing failed (is Ollama running?): {e}")
-
-            # Restore original provider
-            os.environ['AI_PROVIDER'] = current_provider
-            rag_instance.config = rag_instance.config.from_env()
-            rag_instance.initialize()
-            
-            return jsonify({
-                "message": "Fichier uploadé et indexé pour tous les modes",
-                "filename": filename,
-                "status": "success"
-            })
+            errors = reindex_all()
         except Exception as e:
-            import traceback
             traceback.print_exc()
-            return jsonify({"error": f"Erreur lors de l'indexation hybride : {str(e)}"}), 500
-            
-    return jsonify({"error": "Format de fichier non supporté"}), 400
+            return jsonify({"error": f"Erreur lors de l'indexation hybride : {e}"}), 500
+
+    if errors:
+        return jsonify({
+            "message": "Fichier uploadé, mais l'indexation est incomplète",
+            "filename": filename,
+            "status": "partial",
+            "warnings": errors,
+        })
+    return jsonify({
+        "message": "Fichier uploadé et indexé pour tous les modes",
+        "filename": filename,
+        "status": "success",
+    })
+
 
 @app.route('/api/settings/mode', methods=['POST'])
 def switch_mode():
-    data = request.get_json() or {}
-    mode = data.get('mode') # 'cloud' or 'local'
-    
-    if mode not in ['cloud', 'local']:
+    if not app.config.get('RAG_ENABLED'):
+        return rag_disabled_response()
+
+    data = request.get_json(silent=True) or {}
+    mode = data.get('mode')  # 'cloud' or 'local'
+    if mode not in MODE_TO_PROVIDER:
         return jsonify({"error": "Mode invalide"}), 400
-        
-    provider = 'openrouter' if mode == 'cloud' else 'ollama'
-    os.environ['AI_PROVIDER'] = provider
-    
-    rag_instance = app.config['RAG_INSTANCE']
-    try:
-        # Reload config and re-initialize
-        from rag_config import RAGConfig
-        rag_instance.config = RAGConfig.from_env()
-        success = rag_instance.initialize()
-        app.config['RAG_READY'] = bool(success)
-        
-        if success:
-            print(f"🔄 Switched to {mode} mode ({provider})")
-            return jsonify({"message": f"Passage en mode {mode} réussi", "provider": provider})
-        else:
-            return jsonify({"error": f"Échec de l'initialisation du mode {mode}. Vérifiez que les modèles sont téléchargés."}), 500
-    except Exception as e:
-        app.config['RAG_READY'] = False
-        return jsonify({"error": f"Échec du passage en mode {mode}: {str(e)}"}), 500
+
+    provider = MODE_TO_PROVIDER[mode]
+    with rag_lock:
+        try:
+            rag, ready = activate(provider)
+        except Exception as e:
+            app.config['RAG_READY'] = False
+            return jsonify({"error": f"Échec du passage en mode {mode}: {e}"}), 500
+
+    if ready:
+        print(f"🔄 Switched to {mode} mode ({provider})")
+        return jsonify({"message": f"Passage en mode {mode} réussi", "provider": provider})
+    return jsonify({
+        "error": f"Échec de l'initialisation du mode {mode} ({rag.last_error}). "
+                 "Vérifiez que les modèles sont téléchargés."
+    }), 500
+
 
 @app.route('/api/settings/mode', methods=['GET'])
 def get_mode():
-    rag_instance = app.config['RAG_INSTANCE']
-    mode = 'local' if rag_instance.config.provider == 'ollama' else 'cloud'
-    return jsonify({"mode": mode})
+    return jsonify({"mode": current_mode(), "ready": bool(app.config.get('RAG_READY'))})
+
 
 @app.route('/api/sources', methods=['GET'])
 def list_sources():
-    if not app.config.get('RAG_INSTANCE'):
+    if not app.config.get('RAG_ENABLED'):
         return jsonify({"sources": []})
-    
-    docs_folder = app.config['RAG_INSTANCE'].config.docs_folder
+
+    docs_folder = get_docs_folder()
     if not os.path.exists(docs_folder):
         return jsonify({"sources": []})
-    
+
     files = []
     for f in os.listdir(docs_folder):
-        if allowed_file(f):
-            file_path = os.path.join(docs_folder, f)
-            stats = os.stat(file_path)
+        file_path = os.path.join(docs_folder, f)
+        if allowed_file(f) and os.path.isfile(file_path):
             files.append({
                 "name": f,
-                "size": stats.st_size,
-                "type": f.rsplit('.', 1)[1].lower() if '.' in f else 'unknown'
+                "size": os.stat(file_path).st_size,
+                "type": f.rsplit('.', 1)[1].lower(),
             })
-    
+
     return jsonify({"sources": sorted(files, key=lambda x: x['name'])})
+
 
 @app.route('/api/sources/delete', methods=['POST'])
 def delete_source():
-    data = request.get_json() or {}
+    if not app.config.get('RAG_ENABLED'):
+        return rag_disabled_response()
+
+    data = request.get_json(silent=True) or {}
     filename = data.get('filename')
-    
     if not filename:
         return jsonify({"error": "Nom de fichier manquant"}), 400
-        
-    rag_instance = app.config['RAG_INSTANCE']
-    file_path = os.path.join(rag_instance.config.docs_folder, secure_filename(filename))
-    
-    if os.path.exists(file_path):
+
+    with rag_lock:
+        file_path = os.path.join(get_docs_folder(), secure_filename(filename))
+        if not os.path.isfile(file_path):
+            return jsonify({"error": "Fichier non trouvé"}), 404
+
         try:
             os.remove(file_path)
             print(f"🗑️ Deleted source: {filename}")
-            # Re-index
-            rag_instance.initialize(rebuild=True)
-            return jsonify({"message": "Source supprimée et base mise à jour", "status": "success"})
+            # Re-index BOTH stores so neither mode keeps the deleted document
+            errors = reindex_all()
         except Exception as e:
-            return jsonify({"error": f"Erreur lors de la suppression : {str(e)}"}), 500
-    else:
-        return jsonify({"error": "Fichier non trouvé"}), 404
+            traceback.print_exc()
+            return jsonify({"error": f"Erreur lors de la suppression : {e}"}), 500
+
+    if errors:
+        return jsonify({
+            "message": "Source supprimée, mais la mise à jour de l'index est incomplète",
+            "status": "partial",
+            "warnings": errors,
+        })
+    return jsonify({"message": "Source supprimée et base mise à jour", "status": "success"})
+
 
 @app.route('/api/health', methods=['GET'])
 def health_check():
-    import requests
-    status = {
-        "internet": False,
-        "local": False
-    }
-    
+    status = {"internet": False, "local": False}
+
     # Check Cloud Connectivity (OpenRouter)
     try:
         response = requests.get("https://openrouter.ai/api/v1/models", timeout=2)
-        if response.status_code == 200:
-            status["internet"] = True
-    except:
-        status["internet"] = False
-        
+        status["internet"] = response.status_code == 200
+    except requests.RequestException:
+        pass
+
     # Check Local Connectivity (Ollama)
     try:
-        rag_instance = app.config.get('RAG_INSTANCE')
-        ollama_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1").replace('/v1', '/api/tags')
-        response = requests.get(ollama_url, timeout=1)
-        if response.status_code == 200:
-            status["local"] = True
-    except:
-        status["local"] = False
-        
+        base = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1").rstrip('/')
+        if base.endswith('/v1'):
+            base = base[:-3]
+        response = requests.get(f"{base}/api/tags", timeout=1)
+        status["local"] = response.status_code == 200
+    except requests.RequestException:
+        pass
+
     return jsonify(status)
 
+
 @app.route('/api/chat', methods=['POST'])
-# ...
 def chat():
-    data = request.get_json() or {}
-    message = data.get('message', '').strip()
-    
+    data = request.get_json(silent=True) or {}
+    message = (data.get('message') or '').strip()
+
     if not message:
         reply = "Please send a non-empty message."
+    elif app.config.get('RAG_READY') and app.config.get('RAG_INSTANCE'):
+        try:
+            result = app.config['RAG_INSTANCE'].ask(message, return_context=False)
+            if isinstance(result, dict):
+                reply = result.get('answer') or "L'IA n'a pas pu générer de réponse. Réessayez."
+            else:
+                reply = str(result)
+        except Exception as e:
+            reply = f"RAG error: {e}"
     else:
-        # Check if RAG is actually ready
-        is_ready = app.config.get('RAG_READY', False)
-        
-        if is_ready:
-            try:
-                result = app.config['RAG_INSTANCE'].ask(message, return_context=False)
-                if isinstance(result, dict):
-                    reply = result.get('answer') or "L'IA n'a pas pu générer de réponse. Réessayez."
-                else:
-                    reply = str(result)
-            except Exception as e:
-                reply = f"RAG error: {e}"
-        else:
-            # Fallback to echo if RAG initialization failed
-            reply = f"Echo: {message}\n\n(Note: Le système RAG n'est pas encore prêt. Vérifiez les logs du serveur.)"
-            
-    response = {"reply": reply, "timestamp": datetime.utcnow().isoformat() + 'Z'}
-    return jsonify(response)
+        reply = ("Le système RAG n'est pas prêt. Vérifiez les logs du serveur "
+                 "(clé API, modèles Ollama, documents).")
+
+    return jsonify({"reply": reply, "timestamp": datetime.utcnow().isoformat() + 'Z'})
+
+
+@app.errorhandler(413)
+def file_too_large(_e):
+    return jsonify({"error": "Fichier trop volumineux"}), 413
+
 
 if __name__ == '__main__':
-    host = os.environ.get('HOST', '0.0.0.0')
+    host = os.environ.get('HOST', '127.0.0.1')
     port = int(os.environ.get('PORT', 5000))
-    debug = os.environ.get('FLASK_DEBUG', '1') in ('1', 'true', 'True')
+    # Debug OFF by default: the Werkzeug debugger allows remote code execution
+    debug = os.environ.get('FLASK_DEBUG', '0') in ('1', 'true', 'True')
     app.run(host=host, port=port, debug=debug)
