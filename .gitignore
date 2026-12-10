@@ -63,3 +63,13 @@ cache/
 # Logs
 *.log
 
+
+# Personal / non-project files
+LINKEDIN_POST.md
+
+# User documents: keep the folder, not its content
+knowledge_base/*
+!knowledge_base/.gitkeep
+
+# Test tooling
+.pytest_cache/
